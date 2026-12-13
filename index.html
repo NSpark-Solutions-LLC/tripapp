@@ -23,15 +23,28 @@ h1{font-size:30px;line-height:1.1;margin:0 0 12px}
   const stop = (t, s) => { h.textContent = t; m.textContent = s; };
   const k = (new URLSearchParams(location.search).get("k") || "").trim();
   if (!k) stop("Invite only", "This page only opens from the personal link Pavan sent you.");
-  else fetch(API + "?api=page&k=" + encodeURIComponent(k), { credentials: "omit" })
-    .then(r => r.json())
-    .then(o => {
-      if (!o.ok) return stop("Invite only", "This link isn't valid any more. Ask Pavan for your personal link.");
-      const boot = "<script>window.GS=" + JSON.stringify({ code: k, api: API }).replace(/</g, "\\u003c") + ";<\/script>";
-      const html = o.html.replace("<head>", "<head>" + boot);
-      document.open(); document.write(html); document.close();
-    })
-    .catch(() => stop("Couldn't load the vote", "Check your internet connection and reload this page."));
+  else {
+    const fallback = API + "?k=" + encodeURIComponent(k);
+    const fail = (why) => {
+      stop("Couldn't load the vote", "Tap the button below to open it another way. (" + why + ")");
+      const a = document.createElement("a");
+      a.href = fallback; a.textContent = "Open the vote";
+      a.style.cssText = "display:inline-block;margin-top:12px;padding:12px 18px;border-radius:10px;background:#d9480f;color:#fff;font-weight:600;text-decoration:none";
+      m.after(a);
+    };
+    const go = (tries) => fetch(API + "?api=page&k=" + encodeURIComponent(k), { credentials: "omit", cache: "no-store" })
+      .then(r => { if (!r.ok) throw new Error("server " + r.status); return r.text(); })
+      .then(t => {
+        let o;
+        try { o = JSON.parse(t); } catch (e) { throw new Error("bad reply: " + t.slice(0, 60)); }
+        if (!o.ok) return stop("Invite only", "This link isn't valid any more. Ask Pavan for your personal link.");
+        const boot = "<script>window.GS=" + JSON.stringify({ code: k, api: API }).replace(/</g, "\\u003c") + ";<\/script>";
+        const html = o.html.replace("<head>", "<head>" + boot);
+        document.open(); document.write(html); document.close();
+      })
+      .catch(e => tries > 0 ? setTimeout(() => go(tries - 1), 1500) : fail((e && e.message) || "network"));
+    go(1);
+  }
 }
 </script>
 </body>
