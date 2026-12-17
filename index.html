@@ -26,16 +26,22 @@ h1{font-size:30px;line-height:1.1;margin:0 0 12px}
 <body>
 <main><div class="bar"></div><h1 id="h">Loading TripApp…</h1><p id="m">This takes a few seconds.</p></main>
 <script>
-{
+(() => {
   const API = "https://script.google.com/macros/s/AKfycbyh6eoChLP9nTi2iwAZX_waESR3g4P0hQ0fhK4LMBOS7zjB0e0_e12BHuBXJ1k7os-m/exec";
   const h = document.getElementById("h"), m = document.getElementById("m");
   const stop = (t, s) => { h.textContent = t; m.textContent = s; };
   const q = new URLSearchParams(location.search);
-  const k = (q.get("k") || "").trim(), wantLogin = q.has("login");
-  if (q.get("i")) sessionStorage.setItem("tripapp-inv", q.get("i").trim());
-  if (q.get("i") || wantLogin) history.replaceState(null, "", location.pathname + location.hash);   // keeps invite codes out of the address bar
-  const inv = sessionStorage.getItem("tripapp-inv") || "";
-  let tok = localStorage.getItem("tripapp-s") || "";
+  // This same file is served at /tripapp/ (welcome page or the app) and at /tripapp/login/ (the login page).
+  const atLogin = /\/login\/?$/.test(location.pathname);
+  const BASE = location.origin + location.pathname.replace(/login\/?$/, "").replace(/[^/]*$/, "");
+  const ss = (k, v) => { try { if (v === undefined) return sessionStorage.getItem(k) || ""; if (v === null) sessionStorage.removeItem(k); else sessionStorage.setItem(k, v); } catch (e) { return ""; } };
+  const k = (q.get("k") || "").trim();
+  if (q.get("i")) ss("tripapp-inv", q.get("i").trim());
+  if (q.get("i") || q.has("login")) { history.replaceState(null, "", location.pathname + location.hash); }   // keeps invite codes out of the address bar
+  // older links: ?login=1 and ?i= now open the login page
+  if (!atLogin && (q.has("login") || q.get("i"))) { location.replace(BASE + "login/"); return; }
+  const inv = ss("tripapp-inv");
+  let tok = ""; try { tok = localStorage.getItem("tripapp-s") || ""; } catch (e) {}
   const get = (qs, tries) => fetch(API + "?" + qs, { credentials: "omit", cache: "no-store" })
     .then(r => { if (!r.ok) throw new Error("server " + r.status); return r.text(); })
     .then(t => { try { return JSON.parse(t); } catch (e) { throw new Error("bad reply: " + t.slice(0, 60)); } })
@@ -44,36 +50,41 @@ h1{font-size:30px;line-height:1.1;margin:0 0 12px}
     const boot = "<script>window.GS=" + JSON.stringify(gs).replace(/</g, "\\u003c") + ";<\/script>";
     document.open(); document.write(html.replace("<head>", "<head>" + boot)); document.close();
   };
-  const fail = (e, again) => {
+  const fail = (e) => {
     stop("Couldn't load TripApp", "Check your connection and try again. (" + ((e && e.message) || "network") + ")");
     const a = document.createElement("button");
     a.textContent = "Try again"; a.onclick = () => location.reload();
-    a.style.cssText = "display:inline-block;margin-top:12px;padding:12px 18px;border:0;border-radius:10px;background:#b0125b;color:#fff;font-weight:600;font-size:16px";
+    a.style.cssText = "display:inline-block;margin-top:12px;padding:12px 18px;border:0;border-radius:999px;background:#b0125b;color:#fff;font-weight:600;font-size:16px";
     m.after(a);
   };
-  const login = (msg) => get("api=login", 1).then(o => {
+  const pub = (mode, msg) => get("api=login", 1).then(o => {
     if (!o.ok) throw new Error(o.err || "login page");
-    show(o.html, { api: API, inv: inv, kc: sessionStorage.getItem("tripapp-kc") || "", msg: msg || sessionStorage.getItem("tripapp-msg") || "", tok: tok && inv ? tok : "" });
-    sessionStorage.removeItem("tripapp-msg");
+    show(o.html, { api: API, base: BASE, mode: mode, inv: inv, kc: ss("tripapp-kc"), msg: msg || ss("tripapp-msg"), tok: tok && inv ? tok : "" });
+    ss("tripapp-msg", null);
   }).catch(fail);
-  if (k && !wantLogin) {
+  const toLogin = (msg) => { if (msg) ss("tripapp-msg", msg); if (atLogin) return pub("login", msg); location.replace(BASE + "login/"); };
+  if (atLogin) {
+    if (tok && !inv) {   // already logged in: straight to the app
+      get("api=page&s=" + encodeURIComponent(tok), 1).then(o => { if (o.ok) return location.replace(BASE); try { localStorage.removeItem("tripapp-s"); } catch (e) {} tok = ""; pub("login", o.msg); }).catch(fail);
+    } else pub("login");
+  } else if (k) {
     // Old personal links keep working until the trip admin turns them off.
     get("api=page&k=" + encodeURIComponent(k), 1).then(o => {
-      if (o.ok) return show(o.html, { code: k, api: API });
-      if (o.err === "login") return login(o.msg);
+      if (o.ok) return show(o.html, { code: k, api: API, base: BASE });
+      if (o.err === "login") return toLogin(o.msg);
       stop("Invite only", "This link isn't valid any more. Log in, or ask your trip admin for a new invite.");
-      const a = document.createElement("a"); a.href = location.pathname; a.textContent = "Log in";
-      a.style.cssText = "display:inline-block;margin-top:12px;padding:12px 18px;border-radius:10px;background:#b0125b;color:#fff;font-weight:600;text-decoration:none";
+      const a = document.createElement("a"); a.href = BASE + "login/"; a.textContent = "Log in";
+      a.style.cssText = "display:inline-block;margin-top:12px;padding:12px 18px;border-radius:999px;background:#b0125b;color:#fff;font-weight:600;text-decoration:none";
       m.after(a);
     }).catch(fail);
-  } else if (tok && !wantLogin && !inv) {
+  } else if (tok) {
     get("api=page&s=" + encodeURIComponent(tok), 1).then(o => {
-      if (o.ok) return show(o.html, { code: tok, api: API, acct: 1 });
-      localStorage.removeItem("tripapp-s"); tok = "";
-      return login(o.msg);
+      if (o.ok) return show(o.html, { code: tok, api: API, base: BASE, acct: 1 });
+      try { localStorage.removeItem("tripapp-s"); } catch (e) {}
+      return toLogin(o.msg);
     }).catch(fail);
-  } else login();
-}
+  } else pub("home");   // not logged in: the public welcome page
+})();
 </script>
 </body>
 </html>
