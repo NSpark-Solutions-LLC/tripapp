@@ -42,6 +42,11 @@ h1{font-size:30px;line-height:1.1;margin:0 0 12px}
   if (!atLogin && (q.has("login") || q.get("i"))) { location.replace(BASE + "login/"); return; }
   const inv = ss("tripapp-inv");
   let tok = ""; try { tok = localStorage.getItem("tripapp-s") || ""; } catch (e) {}
+  // v1.40: opened from the home-screen app (installed TripApp): never the welcome page
+  const SA = (window.matchMedia && matchMedia("(display-mode: standalone)").matches) || navigator.standalone === true || q.get("source") === "pwa";
+  if (q.get("source")) history.replaceState(null, "", location.pathname + location.hash);
+  if (SA && !atLogin && !k && !tok) { location.replace(BASE + "login/"); return; }
+  if (SA && !atLogin && tok && !k && !ss("tripapp-land")) ss("tripapp-land", "home");
   const get = (qs, tries) => fetch(API + "?" + qs, { credentials: "omit", cache: "no-store" })
     .then(r => { if (!r.ok) throw new Error("server " + r.status); return r.text(); })
     .then(t => { try { return JSON.parse(t); } catch (e) { throw new Error("bad reply: " + t.slice(0, 60)); } })
@@ -59,7 +64,8 @@ h1{font-size:30px;line-height:1.1;margin:0 0 12px}
   };
   const pub = (mode, msg) => get("api=login", 1).then(o => {
     if (!o.ok) throw new Error(o.err || "login page");
-    show(o.html, { api: API, base: BASE, mode: mode, inv: inv, kc: ss("tripapp-kc"), msg: msg || ss("tripapp-msg"), tok: tok && inv ? tok : "" });
+    let kl = null; try { kl = JSON.parse(ss("tripapp-kl") || "null"); } catch (e) {}
+    show(o.html, { api: API, base: BASE, mode: mode, inv: inv, kc: ss("tripapp-kc"), kl: kl, sa: SA ? 1 : 0, msg: msg || ss("tripapp-msg"), tok: tok && inv ? tok : "" });
     ss("tripapp-msg", null);
   }).catch(fail);
   const toLogin = (msg) => { if (msg) ss("tripapp-msg", msg); if (atLogin) return pub("login", msg); location.replace(BASE + "login/"); };
@@ -67,10 +73,19 @@ h1{font-size:30px;line-height:1.1;margin:0 0 12px}
     if (tok && !inv) {   // already logged in: straight to the app
       get("api=page&s=" + encodeURIComponent(tok), 1).then(o => { if (o.ok) return location.replace(BASE); try { localStorage.removeItem("tripapp-s"); } catch (e) {} tok = ""; pub("login", o.msg); }).catch(fail);
     } else pub("login");
+  } else if (k && tok) {
+    // v1.40: already logged in and opening an old personal link: use the login, open that trip
+    get("api=page&s=" + encodeURIComponent(tok), 1).then(o => {
+      if (o.ok) { ss("tripapp-land", "trip:vegas26"); history.replaceState(null, "", location.pathname); return show(o.html, { code: tok, api: API, base: BASE, acct: 1 }); }
+      try { localStorage.removeItem("tripapp-s"); } catch (e) {}
+      location.reload();
+    }).catch(fail);
   } else if (k) {
     // Old personal links keep working until the trip admin turns them off.
+    // v1.40: the link of someone who has an account is a shortcut to logging in to it.
     get("api=page&k=" + encodeURIComponent(k), 1).then(o => {
       if (o.ok) return show(o.html, { code: k, api: API, base: BASE });
+      if (o.err === "login" && o.kl) { ss("tripapp-kc", k); ss("tripapp-kl", JSON.stringify(o.kl)); history.replaceState(null, "", location.pathname); return toLogin(""); }
       if (o.err === "login") return toLogin(o.msg);
       stop("Invite only", "This link isn't valid any more. Log in, or ask your trip admin for a new invite.");
       const a = document.createElement("a"); a.href = BASE + "login/"; a.textContent = "Log in";
